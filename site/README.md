@@ -27,7 +27,7 @@ uvx shot-scraper multi site/shots.yml --retina
 
 The first command writes `shots.yml` from `gallery.yml`. The second starts Datasette from `.venv` (run `uv sync` if that does not exist yet), takes every screenshot as WebP and stops it again. Add `-o site/screenshots/line-series.webp` to take just one.
 
-Datasette needs the two demo databases in the root of the repository, with the names Datasette Lite gives them:
+Datasette needs the three demo databases in the root of the repository, with the names Datasette Lite gives them:
 
 - `content.db` is <https://datasette.io/content.db>, which Datasette Lite loads by default.
 - `data.db` has one table, `global_power_plant_database`, from the CSV file that the gallery's Datasette Lite links load:
@@ -36,6 +36,7 @@ Datasette needs the two demo databases in the root of the repository, with the n
   curl -LO https://raw.githubusercontent.com/wri/global-power-plant-database/master/output_database/global_power_plant_database.csv
   uvx sqlite-utils insert data.db global_power_plant_database global_power_plant_database.csv --csv
   ```
+- `legislators.db` is <https://datasette.io/legislators.db>, which the gallery's Datasette Lite links load with `?url=`.
 
 ## Deployment
 

@@ -16,6 +16,11 @@ databases:
     file: data.db
     lite: "csv=https://raw.githubusercontent.com/wri/global-power-plant-database/master/output_database/global_power_plant_database.csv"
     about: the Global Power Plant Database from <a href="https://www.wri.org/">the World Resources Institute</a>
+  # Datasette Lite names a database loaded from a URL after its file
+  legislators:
+    file: legislators.db
+    lite: "url=https://datasette.io/legislators.db"
+    about: members of the United States Congress, from <a href="https://github.com/unitedstates/congress-legislators">unitedstates/congress-legislators</a>
 
 sections:
   - type: line
@@ -187,14 +192,15 @@ sections:
     text: How many rows are active at each point in time, for rows with a start and an end.
     charts:
       - id: active-count
-        title: Repositories still being worked on
+        title: Members of Congress, by party
         text: >-
-          Each repository counts from the month it was created up to the month
-          of its latest push. The database adds one where each starts and takes
-          one away where each ends, so no row is joined to another.
-        database: content
-        table: repos
-        spec: {"v": 1, "type": "active_count", "encoding": {"start": {"column": "created_at", "timeUnit": "month"}, "end": {"column": "pushed_at"}}, "options": {}}
+          Each term counts from the year it starts up to the year it ends,
+          split into the two parties with the most terms and Other. The
+          database adds one where each term starts and takes one away where
+          it ends, so no row is joined to another.
+        database: legislators
+        table: legislator_terms
+        spec: {"v": 1, "type": "active_count", "encoding": {"start": {"column": "start", "timeUnit": "year"}, "end": {"column": "end"}, "series": {"column": "party", "limit": 2, "other": true}}, "options": {}}
 
   - id: annotations
     title: Annotations

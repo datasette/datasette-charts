@@ -7,7 +7,7 @@ string, never as SQL. The WHERE clause is rebuilt on the server every time,
 with the same machinery the table page uses: Datasette's ``Filters`` class for
 column filters such as ``?state=CA`` and ``?price__gt=5``, and the
 ``filters_from_request`` plugin hook for ``?_where=``, ``?_search=`` and
-``?_through=``. That keeps their permission checks too: ``_where`` still
+the many-to-many ``?_m2m.`` filters. That keeps their permission checks too: ``_where`` still
 needs execute-sql.
 """
 
@@ -23,18 +23,26 @@ from datasette.utils.asgi import Request
 # Query string keys starting with _ that select rows. Everything else that
 # starts with _, such as _sort, _size and _next, only changes how rows are
 # shown, so it is left out and does not fragment the profile cache.
-SPECIAL_FILTER_KEYS = {"_where", "_through", "_searchmode", "_fts_table", "_fts_pk"}
+SPECIAL_FILTER_KEYS = {"_where", "_searchmode", "_fts_table", "_fts_pk"}
+# ?_m2m.junction=value and ?_m2m.junction.column__not=value: many-to-many
+# filters, which the filters_from_request hook handles even with a __lookup
+M2M_PREFIX = "_m2m."
 MAX_FILTERS = 100
 
 
 def is_column_filter(key: str) -> bool:
     "The rule the table view uses to tell ?column=value from ?_special=value"
+    if key.startswith(M2M_PREFIX):
+        return False
     return not (key.startswith("_") and "__" not in key)
 
 
 def is_filter_key(key: str) -> bool:
     return (
-        is_column_filter(key) or key in SPECIAL_FILTER_KEYS or key.startswith("_search")
+        is_column_filter(key)
+        or key in SPECIAL_FILTER_KEYS
+        or key.startswith("_search")
+        or key.startswith(M2M_PREFIX)
     )
 
 

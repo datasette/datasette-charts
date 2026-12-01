@@ -20,7 +20,8 @@ export function render(el, ctx) {
   const color = (d) => (d.other ? theme.other : theme.series[0]);
   const title = (d) =>
     [
-      `${d.name}: ${plural(d.count, "value")}`,
+      `${meta.x}: ${d.name}`,
+      `${meta.y}: ${plural(d.count, "value")}`,
       `Maximum ${fmt(d.max)}`,
       `Upper quartile ${fmt(d.q3)}`,
       `Median ${fmt(d.median)}`,

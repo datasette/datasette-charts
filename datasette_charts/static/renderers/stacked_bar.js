@@ -63,7 +63,10 @@ export function render(el, ctx) {
   const shown = temporal ? items : items.filter((d) => visibleKeys.includes(d.key));
   const tip = thumbnail
     ? {}
-    : { title: (d) => `${d.key}\n${fmt(d.value)}  ${d.series}`, tip: TIP };
+    : {
+        title: (d) => `${meta.x}: ${d.key}\n${meta.series}: ${d.series}\n${meta.y}: ${fmt(d.value)}`,
+        tip: TIP,
+      };
   const options = { color: { domain, range, legend: !thumbnail } };
 
   if (temporal) {

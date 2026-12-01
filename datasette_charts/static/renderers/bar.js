@@ -32,7 +32,11 @@ export function render(el, ctx) {
   const bars = rows.map((d, i) => ({ name: names[i], value: d.value, other: !!d.is_other }));
   const negative = bars.some((d) => d.value < 0);
   const fill = (d) => (d.other ? theme.other : theme.series[0]);
-  const tip = thumbnail ? {} : { title: (d) => `${d.name}\n${fmt(d.value)}`, tip: TIP };
+  // Each line says which column it is: a category of 2 and a count of 22
+  // are otherwise two bare numbers
+  const tip = thumbnail
+    ? {}
+    : { title: (d) => `${meta.x}: ${d.name}\n${meta.y}: ${fmt(d.value)}`, tip: TIP };
   const match = bandMatcher(
     names,
     rows.map((d) => (d.is_other ? null : d.key))

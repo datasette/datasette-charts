@@ -65,7 +65,7 @@ export function render(el, ctx) {
           ry2: thumbnail ? 0 : 2,
           ...(thumbnail
             ? {}
-            : { title: (d) => `${d.label}\n${fmt(d.n)} ${d.n === 1 ? "row" : "rows"}`, tip: TIP }),
+            : { title: (d) => `${meta.column}: ${d.label}\n${fmt(d.n)} ${d.n === 1 ? "row" : "rows"}`, tip: TIP }),
         }),
         Plot.ruleY([0], { stroke: theme.muted }),
       ],

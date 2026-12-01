@@ -96,7 +96,7 @@ export function render(el, ctx) {
           Plot.pointerX({
             x: "date",
             y: "value",
-            title: (d) => `${fmtBucket(d.date, unit)}\n${fmt(d.value)}`,
+            title: (d) => `${meta.x}: ${fmtBucket(d.date, unit)}\n${meta.y}: ${fmt(d.value)}`,
             ...TIP,
           })
         )
@@ -117,13 +117,15 @@ export function render(el, ctx) {
       );
     }
     if (!thumbnail) {
-      // One tooltip listing every series at that point in time
+      // One tooltip listing every series at that point in time, under a
+      // line saying what the numbers measure and what they are split by
+      const heading = `${meta.y} by ${meta.series}`;
       const byDate = buckets.map((date) => {
         const here = points.filter((d) => d.date === date && d.value !== null);
         return {
           date,
           top: Math.max(0, ...here.map((d) => d.value)),
-          text: [fmtBucket(date, unit), ...here.map((d) => `${fmt(d.value)}  ${d.series}`)].join("\n"),
+          text: [`${meta.x}: ${fmtBucket(date, unit)}`, heading, ...here.map((d) => `${fmt(d.value)}  ${d.series}`)].join("\n"),
         };
       });
       marks.push(Plot.ruleX(byDate, Plot.pointerX({ x: "date", stroke: theme.muted })));

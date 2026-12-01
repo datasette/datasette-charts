@@ -533,20 +533,64 @@ async def test_filters_match_the_table_page(ds, query_string):
 
 
 @pytest.mark.asyncio
-async def test_through_filter(ds):
-    # Customers with an order priced at 104.9, found through the foreign key
-    # from orders, as the table page finds them
-    through = json.dumps({"table": "orders", "column": "price", "value": "104.9"})
-    query_string = urllib.parse.urlencode({"_through": through})
+@pytest.mark.parametrize(
+    "key,value,expected",
+    (
+        ("_m2m.doc_tags", "1", 20),
+        ("_m2m.doc_tags.tag_id", "2", 30),
+        # With a __lookup
+        ("_m2m.doc_tags__not", "1", 40),
+    ),
+)
+async def test_m2m_filter(tmp_path, key, value, expected):
+    # Docs with a tag, found through the doc_tags junction table, as the
+    # table page finds them
+    import sqlite3
+
+    path = tmp_path / "docs.db"
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        create table docs (id integer primary key, title text, kind text);
+        create table tags (id integer primary key, name text);
+        create table doc_tags (
+            doc_id integer references docs(id),
+            tag_id integer references tags(id),
+            primary key (doc_id, tag_id)
+        );
+        insert into tags values (1, 'birds'), (2, 'rivers');
+        """)
+    for i in range(60):
+        conn.execute(
+            "insert into docs values (?, ?, ?)",
+            (i + 1, f"Report {i}", ("note", "post")[i % 2]),
+        )
+        if i % 3 == 0:
+            conn.execute("insert into doc_tags values (?, 1)", (i + 1,))
+        if i % 2 == 0:
+            conn.execute("insert into doc_tags values (?, 2)", (i + 1,))
+    conn.commit()
+    conn.close()
+    ds = Datasette([str(path)])
+    await ds.invoke_startup()
+    query_string = urllib.parse.urlencode({key: value})
     page = (
-        await ds.client.get(f"/shop/customers.json?{query_string}&_extra=count")
+        await ds.client.get(f"/docs/docs.json?{query_string}&_extra=count")
     ).json()
-    assert 0 < page["count"] < 5
+    assert page["count"] == expected
     suggested = (
-        await ds.client.get(f"/shop/customers/-/charts/suggest.json?{query_string}")
+        await ds.client.get(f"/docs/docs/-/charts/suggest.json?{query_string}")
     ).json()
-    assert suggested["profile"]["row_count"] == page["count"]
-    assert suggested["source"]["filters"] == [["_through", through]]
+    assert suggested["profile"]["row_count"] == expected
+    assert suggested["source"]["filters"] == [[key, value]]
+    spec = {
+        "v": 1,
+        "type": "bar",
+        "encoding": {"x": {"column": "kind"}, "y": {"aggregate": "count"}},
+    }
+    data = await ds.client.get(
+        "/docs/-/charts/data.json" + query(source=suggested["source"], spec=spec)
+    )
+    assert sum(row[2] for row in data.json()["rows"]) == expected
 
 
 @pytest.mark.asyncio

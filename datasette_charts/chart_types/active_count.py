@@ -50,6 +50,7 @@ from .base import (
     top_coverage,
 )
 from .dimensions import temporal_dimension
+from ..navigation import span_dimension
 
 DEFAULT_SERIES_LIMIT = 5
 # Step charts read well with more buckets than a line chart uses
@@ -154,6 +155,65 @@ def consistent(start, end) -> bool:
         if a is None or b is None or a > b:
             return False
     return True
+
+
+def span_sql(profile, start: str, end: str, unit: str) -> dict:
+    """
+    The SQL that reads a row as a span of time buckets: ``start`` and ``end``
+    are its bucket expressions, ``in_order`` is false for a row that ends
+    before it starts, and ``where`` (or None) drops rows whose start cannot
+    be a time. The chart and the ``?_active=`` filter both use this, so they
+    always agree on which rows are active in a bucket.
+    """
+    s = temporal_dimension({"column": start, "timeUnit": unit}, profile, what="start")
+    e = temporal_dimension({"column": end, "timeUnit": unit}, profile, what="end")
+    # A row that ends before it starts is left out. Values of one kind
+    # compare directly, so this holds within a bucket too; values of two
+    # kinds are compared by bucket only.
+    in_order = "1"
+    if s["kind"] == e["kind"]:
+        in_order = "coalesce({end} >= {start}, 1)".format(
+            start=quote(start), end=quote(end)
+        )
+    start_bucket, end_bucket = s["bucket"], e["bucket"]
+    if unit == "year":
+        # A year column buckets to a number, a date to text: compare as text
+        start_bucket = f"cast({start_bucket} as text)"
+        end_bucket = f"cast({end_bucket} as text)"
+    # A start outside the detection window is dropped; an end outside it
+    # is treated like a missing end
+    if e["filter"]:
+        end_bucket = f"case when {e['filter']} then {end_bucket} end"
+    return {
+        "start": start_bucket,
+        "end": end_bucket,
+        "in_order": in_order,
+        "where": s["filter"],
+    }
+
+
+def active_where(profile, start: str, end: str, unit: str, first: str, last: str):
+    """
+    A WHERE clause for the rows the chart counts as active in any bucket from
+    ``first`` to ``last``, which name parameters holding bucket labels. A row
+    is active in a bucket from the one it starts in up to, but not including,
+    the one it ends in - and in its own bucket if it starts and ends in one.
+    """
+    if unit not in common_units(profile, start, end):
+        raise SpecError(f"{start} and {end} cannot both be bucketed by {unit}")
+    spans = span_sql(profile, start, end, unit)
+    s, e = f"({spans['start']})", f"({spans['end']})"
+    # Decades are numbers, every other bucket is text
+    label = "cast(:{} as integer)" if unit == "decade" else ":{}"
+    first, last = label.format(first), label.format(last)
+    clauses = [
+        f"{s} <= {last}",
+        f"({e} is null or ({spans['in_order']} and {e} >= {s}))",
+        f"({e} is null or {e} > {first} or ({e} = {s} and {s} >= {first}))",
+    ]
+    if spans["where"]:
+        clauses.insert(0, f"({spans['where']})")
+    return " and ".join(clauses)
 
 
 class ActiveCount(BuiltinChartType):
@@ -302,30 +362,10 @@ class ActiveCount(BuiltinChartType):
                         start["column"], unit, buckets, MAX_TIME_BUCKETS
                     )
                 )
-        s = temporal_dimension(
-            {"column": start["column"], "timeUnit": unit}, profile, what="start"
-        )
-        e = temporal_dimension(
-            {"column": end["column"], "timeUnit": unit}, profile, what="end"
-        )
-        # A row that ends before it starts is left out. Values of one kind
-        # compare directly, so this holds within a bucket too; values of two
-        # kinds are compared by bucket only.
-        in_order = "1"
-        if s["kind"] == e["kind"]:
-            in_order = "coalesce({end} >= {start}, 1)".format(
-                start=quote(start["column"]), end=quote(end["column"])
-            )
-        # A start outside the detection window is dropped; an end outside it
-        # is treated like a missing end
-        where = f" where {s['filter']}" if s["filter"] else ""
-        start_bucket, end_bucket = s["bucket"], e["bucket"]
-        if unit == "year":
-            # A year column buckets to a number, a date to text: compare as text
-            start_bucket = f"cast({start_bucket} as text)"
-            end_bucket = f"cast({end_bucket} as text)"
-        if e["filter"]:
-            end_bucket = f"case when {e['filter']} then {end_bucket} end"
+        spans = span_sql(profile, start["column"], end["column"], unit)
+        where = f" where {spans['where']}" if spans["where"] else ""
+        start_bucket, end_bucket = spans["start"], spans["end"]
+        in_order = spans["in_order"]
         meta = {
             "timeUnit": unit,
             "start": start["column"],
@@ -333,6 +373,7 @@ class ActiveCount(BuiltinChartType):
             "y": "Rows active",
             "layout": (spec.get("options") or {}).get("layout") or "stacked",
         }
+        dimensions = {"start": span_dimension(start["column"], end["column"], unit)}
         params = {}
         series_sql = "null"
         if series:
@@ -381,6 +422,7 @@ class ActiveCount(BuiltinChartType):
                 params=merge_params(source, params),
                 max_rows=MAX_TIME_BUCKETS,
                 meta=meta,
+                dimensions=dimensions,
             )
 
         limit = int(series.get("limit") or DEFAULT_SERIES_LIMIT)
@@ -424,6 +466,7 @@ class ActiveCount(BuiltinChartType):
             params=merge_params(source, params),
             max_rows=max_rows,
             meta=meta,
+            dimensions=dimensions,
         )
 
     def title(self, spec) -> str:

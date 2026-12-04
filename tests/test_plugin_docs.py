@@ -424,6 +424,8 @@ def test_there_are_examples_for_most_helpers():
         "fitBandLabels",
         "valueAxisMargin",
         "annotate",
+        "brush",
+        "selectable",
     }
     assert set(HELPERS) - browser_only <= used
 

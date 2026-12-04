@@ -9,10 +9,12 @@ import {
   bucketToDate,
   fmtBucket,
   stepDate,
+  bucketLabel,
   valueAxisMargin,
   plural,
 } from "./common.js";
 import { annotate, parseMoment } from "./annotations.js";
+import { brush } from "./interact.js";
 
 // rows: bucket, value, after - or bucket, series, is_other, value, after
 // (and series_label for a foreign key). `value` is how many rows were
@@ -161,4 +163,34 @@ export function render(el, ctx) {
     },
   });
   mount(el, ctx, plot);
+
+  // Dragging across the chart picks whole buckets, and filters the table to
+  // the rows active in any of them: more rows than start in them
+  if (!moments.length) return;
+  const floor = (date) => bucketToDate(bucketLabel(date, unit), unit);
+  const earliest = moments[0].getTime();
+  const latest = moments[moments.length - 1].getTime();
+  const covered = (box) => {
+    if (!box.x) return null;
+    const clamp = (time) => new Date(Math.max(earliest, Math.min(latest, time)));
+    const first = floor(clamp(+box.x[0]));
+    // A region that ends on a bucket's first moment does not reach into it
+    const last = floor(clamp(Math.max(+box.x[0], +box.x[1] - 1)));
+    return first && last ? [first, last] : null;
+  };
+  brush(el, ctx, plot, {
+    mode: "x",
+    select: (box) => {
+      const found = covered(box);
+      return found ? { start: found } : null;
+    },
+    snap: (box) => {
+      const found = covered(box);
+      if (!found) return null;
+      const sx = plot.scale("x");
+      const [low, high] = sx.range;
+      const right = Math.min(Math.max(low, high), sx.apply(stepDate(found[1], unit)));
+      return { ...box, left: Math.max(Math.min(low, high), sx.apply(found[0])), right };
+    },
+  });
 }

@@ -3,6 +3,8 @@
 
 import * as common from "./renderers/common.js";
 import * as annotations from "./renderers/annotations.js";
+import * as interact from "./renderers/interact.js";
+import * as navigate from "./navigate.js";
 
 // The helpers every renderer is handed as `ctx.helpers`: the public part of
 // what the built-in renderers draw with, so that a chart type from another
@@ -37,7 +39,15 @@ export const HELPERS = Object.freeze({
   annotate: annotations.annotate,
   bandMatcher: annotations.bandMatcher,
   parseMoment: annotations.parseMoment,
+  // Picking marks to filter the table
+  brush: interact.brush,
+  selectable: interact.selectable,
+  selectedOpacity: interact.selectedOpacity,
 });
+
+// Set as a link in a chart is followed, so the page it loads knows the
+// person is still looking at the same chart, not arriving at one
+export const NAVIGATED_KEY = "datasette-charts:navigated";
 
 export const THUMBNAIL = { width: 208, height: 112 };
 export const FULL_HEIGHT = 340;
@@ -110,14 +120,19 @@ export const count = (n, noun) => `${n.toLocaleString()} ${noun}${n === 1 ? "" :
 // endpoint's response, or to {ok: false, error} if the chart cannot be drawn.
 // `types` is {name: chart type} from types.json. `measureFrom` is the element
 // whose width and background the chart should fit, if that is not el.
-export async function drawChart(el, { urls, types, source, spec, size = "full", measureFrom }) {
-  const result = await getJSON(urls.data, {
+// `focus` asks for a chart of a category the page is filtered on to show
+// every value of it, with the ones picked highlighted. `query` is the page's
+// query string as [key, value] pairs, for a chart on the page it filters.
+export async function drawChart(el, { urls, types, source, spec, size = "full", measureFrom, focus = false, query = null }) {
+  const params = {
     source: JSON.stringify(source),
     spec: JSON.stringify(spec),
     size,
-  });
+  };
+  if (focus) params.focus = "1";
+  const result = await getJSON(urls.data, params);
   if (!result.ok) return result;
-  return renderChart(el, { urls, types, spec, result, size, measureFrom });
+  return renderChart(el, { urls, types, spec, result, size, measureFrom, query });
 }
 
 // Draws rows already fetched for a spec. Annotations do not change the rows,
@@ -125,8 +140,10 @@ export async function drawChart(el, { urls, types, source, spec, size = "full", 
 // same result without asking the server. The result comes back with
 // `annotationNotes`, saying which annotations could not be placed, and
 // `annotationText`, the text of the ones that were.
-export async function renderChart(el, { urls, types, spec, result, size = "full", measureFrom }) {
+export async function renderChart(el, { urls, types, spec, result, size = "full", measureFrom, query = null }) {
   const type = types[spec.type];
+  // Thumbnails are pictures of a chart: nothing on them can be picked
+  const navigation = size === "full" ? result.navigation || null : null;
   const ctx = {
     spec,
     rows: result.rows,
@@ -138,7 +155,27 @@ export async function renderChart(el, { urls, types, spec, result, size = "full"
     annotationText: [],
     annotationKey: [],
     annotationCaptions: [],
+    // What a mark stands for, and the filters on the page: null for a chart
+    // that cannot be navigated
+    navigation,
+    // The address of the table filtered to a selection, or null
+    filterUrl: (selection, names) => navigate.filterUrl(navigation, selection, { spec, query, names }),
+    // What following that link does, in words
+    filterLabel: (selection, names) => navigate.filterLabel(navigation, selection, names),
+    // true or false if the page is filtered on what the selection picks
+    isSelected: (selection) => navigate.isSelected(navigation, selection),
   };
+  if (navigation && el.addEventListener) {
+    interact.tapToFilter(el, {
+      follow: () => {
+        try {
+          sessionStorage.setItem(NAVIGATED_KEY, "1");
+        } catch (e) {
+          // The next page then treats this as any other link to a chart
+        }
+      },
+    });
+  }
   try {
     const [{ Plot, d3 }, renderer] = await Promise.all([loadPlot(urls), import(type.js_url)]);
     const thumbnail = size === "thumbnail";
@@ -169,7 +206,7 @@ export async function renderChart(el, { urls, types, spec, result, size = "full"
     console.error("datasette-charts could not draw a chart", e);
     return { ok: false, error: "This chart could not be drawn" };
   }
-  return { ...result, annotationNotes: ctx.annotationNotes, annotationText: ctx.annotationText };
+  return { ...result, navigation, annotationNotes: ctx.annotationNotes, annotationText: ctx.annotationText };
 }
 
 // The numbered key for callouts drawn as numbered markers. Real text, so it

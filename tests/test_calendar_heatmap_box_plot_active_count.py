@@ -708,3 +708,120 @@ async def test_suggest_json(ds):
     response = await ds.client.get("/more/terms/-/charts/suggest.json")
     suggestions = response.json()["suggestions"]
     assert suggestions[0]["spec"]["type"] == "active_count"
+
+
+# --- ?_active=: filtering the table to the rows a bucket counted ---------------------
+
+
+async def active_rows(ds, name, value, **extra):
+    response = await ds.client.get(
+        f"/more/{name}.json",
+        params={"_active": value, "_size": "0", "_extra": "count", **extra},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["count"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name,unit",
+    [
+        ("spans", "decade"),
+        ("spans", "year"),
+        ("spans", "quarter"),
+        ("spans", "month"),
+        ("terms", "year"),
+        ("terms", "quarter"),
+        ("terms", "month"),
+        ("spans", "week"),
+    ],
+)
+async def test_active_filter_has_the_rows_each_bucket_counted(ds, name, unit):
+    chart = spec(
+        "active_count",
+        start={"column": "start_date", "timeUnit": unit},
+        end={"column": "end_date"},
+    )
+    data = (await get_data(ds, name, chart)).json()
+    assert data["ok"], data
+    assert data["navigation"]["dimensions"] == {
+        "start": {
+            "kind": "span",
+            "column": "start_date",
+            "end": "end_date",
+            "unit": unit,
+        }
+    }
+    rows = [dict(zip(data["columns"], row)) for row in data["rows"]]
+    assert rows
+    for row in rows:
+        value = f"start_date,end_date,{unit},{row['bucket']},{row['bucket']}"
+        assert await active_rows(ds, name, value) == row["value"], row
+
+
+@pytest.mark.asyncio
+async def test_active_filter_over_a_run_of_buckets(ds):
+    # 2020-01-15 to 2022-06-01, 2021-03-01 to 2021-09-01, 2021-05-01 on,
+    # 2022-06-01 to 2023-01-01, and one that ends before it starts
+    count = lambda first, last: active_rows(  # noqa: E731
+        ds, "spans", f"start_date,end_date,year,{first},{last}"
+    )
+    assert await count("2019", "2019") == 0
+    assert await count("2020", "2021") == 3
+    assert await count("2022", "2023") == 2
+    assert await count("2020", "2030") == 4
+    # A bucket nothing starts or ends in: the count held from the one before
+    assert await active_rows(ds, "spans", "start_date,end_date,month,2021-07") == 3
+    # Joined to the page's other filters with "and"
+    assert (
+        await active_rows(ds, "spans", "start_date,end_date,year,2021,2021", party="y")
+        == 1
+    )
+
+
+@pytest.mark.asyncio
+async def test_active_filter_is_described_on_the_table_page(ds):
+    response = await ds.client.get(
+        "/more/spans", params={"_active": "start_date,end_date,year,2021,2022"}
+    )
+    assert response.status_code == 200
+    assert "active from 2021 to 2022 (start_date to end_date)" in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "value",
+    [
+        "start_date,end_date,year",
+        "start_date,nope,year,2021,2021",
+        "start_date,party,year,2021,2021",
+        "start_date,end_date,fortnight,2021,2021",
+        "start_date,end_date,hour,2021-01-01T10,2021-01-01T11",
+        "start_date,end_date,year,2021' or 1=1 --,2021",
+        'start_date,"end_date"" is null or 1=1 --",year,2021,2021',
+    ],
+)
+async def test_active_filter_refuses_what_it_cannot_read(ds, value):
+    response = await ds.client.get("/more/spans.json", params={"_active": value})
+    assert response.status_code == 400, response.text
+
+
+@pytest.mark.asyncio
+async def test_charts_of_an_active_filtered_table_cover_its_rows(ds):
+    active = "start_date,end_date,year,2021,2021"
+    response = await ds.client.get(
+        "/more/-/charts/data.json",
+        params={
+            "source": json.dumps(
+                {"kind": "table", "table": "spans", "filters": [["_active", active]]}
+            ),
+            "spec": json.dumps(
+                spec("bar", x={"column": "party"}, y={"aggregate": "count"})
+            ),
+        },
+    )
+    data = response.json()
+    assert data["ok"], data
+    assert data["navigation"]["filters"] == [["_active", active]]
+    rows = [dict(zip(data["columns"], row)) for row in data["rows"]]
+    assert sum(row["value"] for row in rows) == 3

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ..sources import quote
+from ..navigation import number_dimension
 from ..sqlgen import (
     bin_params,
     bucket_sql,
@@ -96,6 +97,11 @@ class Scatter(BuiltinChartType):
             f"  where {numeric_filter(x['column'])} and {numeric_filter(y['column'])}"
         )
         meta = {"x": x["column"], "y": y["column"]}
+        # A box dragged over either kind of scatter is a range of each column
+        dimensions = {
+            "x": number_dimension(x["column"]),
+            "y": number_dimension(y["column"]),
+        }
         binned = self._binned(profile) or "bin" in x or "bin" in y
         if not binned:
             meta["mode"] = "points"
@@ -104,6 +110,7 @@ class Scatter(BuiltinChartType):
                 params=merge_params(source, {}),
                 max_rows=RAW_POINT_LIMIT,
                 meta=meta,
+                dimensions=dimensions,
             )
         x_bin = resolve_bin(
             x.get("bin") or {"maxbins": X_BINS},
@@ -126,6 +133,7 @@ class Scatter(BuiltinChartType):
             params=merge_params(source, params),
             max_rows=(x_bin["count"] + 2) * (y_bin["count"] + 2),
             meta=meta,
+            dimensions=dimensions,
         )
 
     def title(self, spec) -> str:

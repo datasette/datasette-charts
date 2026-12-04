@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from ..profiler.roles import name_tokens
 from ..sources import SOURCE_CTE, quote
+from ..navigation import category_dimension
 from ..sqlgen import SpecError, merge_params, numeric_filter, wants_log_scale
 from .bar import label_sql
 from .base import (
@@ -241,6 +242,7 @@ class BoxPlot(BuiltinChartType):
                 "order": order,
                 "other": other,
             },
+            dimensions={"x": category_dimension(x["column"])},
         )
 
     def title(self, spec) -> str:

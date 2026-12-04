@@ -1,5 +1,6 @@
 import { TIP, basePlot, mount, fmt, isThumbnail, looksLikeYears, xLabel, valueAxisMargin } from "./common.js";
 import { annotate } from "./annotations.js";
+import { brush } from "./interact.js";
 
 // meta.mode is "points" (rows: x, y) for small sources, or "bins"
 // (rows: bx, by, n, with meta.x_bin and meta.y_bin) drawn as a heatmap.
@@ -102,4 +103,26 @@ export function render(el, ctx) {
     },
   });
   mount(el, ctx, plot);
+  // Dragging out a box picks the points in it, or the whole cells it touches
+  const whole = ([low, high], bin) => {
+    const tidy = (value) => Number(value.toPrecision(12));
+    return [
+      tidy(bin.start + Math.floor((low - bin.start) / bin.step) * bin.step),
+      tidy(bin.start + Math.ceil((high - bin.start) / bin.step) * bin.step),
+      "lt",
+    ];
+  };
+  const ranges = (box) =>
+    meta.mode === "points" ? { x: box.x, y: box.y } : { x: whole(box.x, meta.x_bin), y: whole(box.y, meta.y_bin) };
+  brush(el, ctx, plot, {
+    mode: "xy",
+    select: ranges,
+    snap: (box) => {
+      if (meta.mode === "points") return null;
+      const { x, y } = ranges(box);
+      const sx = plot.scale("x");
+      const sy = plot.scale("y");
+      return { left: sx.apply(x[0]), right: sx.apply(x[1]), top: sy.apply(y[1]), bottom: sy.apply(y[0]) };
+    },
+  });
 }

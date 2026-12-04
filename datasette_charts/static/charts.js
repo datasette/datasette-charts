@@ -7,15 +7,29 @@
 
 import { annotationSection } from "./annotation-editor.js";
 import { parseMoment } from "./renderers/annotations.js";
-import { chartLabel, chartLink, copyButton, copyDataButtons, count, drawChart, errorMessage, getJSON, h, truncationNote } from "./draw.js";
+import { NAVIGATED_KEY, chartLabel, chartLink, copyButton, copyDataButtons, count, drawChart, errorMessage, getJSON, h, truncationNote } from "./draw.js";
+import { describeFilters, filterColumn, withoutPairs } from "./navigate.js";
 
 const COLLAPSED_KEY = "datasette-charts:collapsed";
 const SELECTED_PREFIX = "datasette-charts:selected:";
+// Whether a chart of a column the page is filtered on shows every value of it
+const COMPARE_KEY = "datasette-charts:compare";
 const FRAGMENT = "#chart=";
 
 // --- Small helpers ------------------------------------------------------------
 
 // Runs at most `limit` tasks at once: SQL threads are scarce
+// The marks a chart type draws one of per value of a category, for the
+// "Show other bars for comparison" switch
+const MARK_WORDS = {
+  bar: "bars",
+  stacked_bar: "bars",
+  box_plot: "boxes",
+  pie: "slices",
+  donut: "slices",
+  sunburst: "slices",
+};
+
 class Queue {
   constructor(limit) {
     this.limit = Math.max(1, limit || 2);
@@ -144,8 +158,12 @@ class ChartsPanel {
     // made earlier is still remembered. Reloading the page, or going back to
     // it, is not following a link.
     const navigation = performance.getEntriesByType("navigation")[0];
+    // Picking something on a chart loads the table filtered to it, with the
+    // chart still open: that is carrying on, not following a link to a chart
+    this.navigated = recall("sessionStorage", NAVIGATED_KEY) === "1";
+    remember("sessionStorage", NAVIGATED_KEY, null);
     const followedChartLink =
-      location.hash.startsWith(FRAGMENT) && (!navigation || navigation.type === "navigate");
+      location.hash.startsWith(FRAGMENT) && (!navigation || navigation.type === "navigate") && !this.navigated;
     const open =
       location.hash === `#${this.root.id}` ||
       (!followedChartLink && (stored === null ? this.bootstrap.auto_suggest : stored !== "1"));
@@ -319,7 +337,9 @@ class ChartsPanel {
     }
     // Running edited SQL keeps the editor in view, rather than jumping to
     // the chart it brought along
-    if (linked && !cameFromSqlForm()) this.scrollToView();
+    // ... and filtering from a chart keeps that chart in view
+    if (linked && (this.navigated || !cameFromSqlForm())) this.scrollToView();
+    this.navigated = false;
   }
 
   statusText(profile) {
@@ -407,7 +427,134 @@ class ChartsPanel {
   // --- Drawing ---
 
   draw(el, spec, size, measureFrom) {
-    return drawChart(el, { urls: this.urls, types: this.types, source: this.source, spec, size, measureFrom });
+    const full = size === "full";
+    return drawChart(el, {
+      urls: this.urls,
+      types: this.types,
+      source: this.source,
+      spec,
+      size,
+      measureFrom,
+      // The open chart is a way to filter this page: it keeps the page's
+      // sorting and facets, and shows what the page is filtered to
+      // It shows every value of a column the page is filtered on, unless
+      // the person asked for the page's rows alone
+      focus: full && this.comparing(),
+      query: full ? this.pageQuery() : null,
+    });
+  }
+
+  // On unless the person turned it off, which is remembered while they go
+  // from filter to filter in this tab
+  comparing() {
+    return recall("sessionStorage", COMPARE_KEY) !== "0";
+  }
+
+  // --- What the chart covers ---
+  // A chart of a column the page is filtered on would show one bar or one
+  // slice. So by default it shows every value of the column, with the
+  // page's filter picked out. The other choice is the page's rows alone.
+  // Which one is on is always said in full, above the chart.
+
+  renderScope(result) {
+    const focusable = (result.navigation && result.navigation.focusable) || [];
+    if (!focusable.length) {
+      this.scopeEl.replaceChildren();
+      this.scopeEl.hidden = true;
+      return;
+    }
+    const filter = describeFilters(focusable)
+      .map((item) => item.text)
+      .join(" and ");
+    const comparing = this.comparing();
+    // What this chart draws one of per value. A chart type from a plugin
+    // that is not listed gets a word that fits any of them.
+    const marks = MARK_WORDS[this.current.spec.type] || "values";
+    // One switch, said as what it adds to the drawing. The table is filtered
+    // either way, and the line under it says so.
+    this.scopeEl.replaceChildren(
+      h(
+        "label",
+        { class: "dc-scope-option" + (comparing ? " dc-scope-on" : "") },
+        h("input", {
+          type: "checkbox",
+          checked: comparing,
+          onchange: (event) => {
+            remember("sessionStorage", COMPARE_KEY, event.target.checked ? null : "0");
+            this.drawCurrent();
+          },
+        }),
+        h(
+          "span",
+          {},
+          h("strong", {}, `Show other ${marks} for comparison`),
+          h("span", { class: "dc-scope-detail" }, `The table below stays filtered to ${filter}`)
+        )
+      )
+    );
+    this.scopeEl.hidden = false;
+  }
+
+  // This page's query string, as [key, value] pairs
+  pageQuery() {
+    return [...new URLSearchParams(location.search)];
+  }
+
+  // --- The page's filters, beside the chart ---
+  // Each can be taken off without leaving the chart.
+
+  renderFilters(result) {
+    const filters = (result.navigation && result.navigation.filters) || [];
+    if (!filters.length) {
+      this.filtersEl.replaceChildren();
+      this.filtersEl.hidden = true;
+      return;
+    }
+    const picked = new Set(((result.navigation && result.navigation.selected) || []).map(([key]) => key));
+    const address = (pairs) => {
+      const search = new URLSearchParams(withoutPairs(this.pageQuery(), pairs)).toString();
+      return chartLink(location.pathname + (search ? `?${search}` : ""), this.current.spec);
+    };
+    const chips = describeFilters(filters).map((filter) =>
+      h(
+        "a",
+        {
+          class: "dc-chip" + (filter.pairs.some(([key]) => picked.has(key)) ? " dc-chip-picked" : ""),
+          href: address(filter.pairs),
+          title: `Remove this filter: ${filter.text}`,
+        },
+        h("span", { class: "dc-chip-text" }, filter.text),
+        h("span", { class: "dc-chip-x", "aria-hidden": "true" }, "×"),
+        h("span", { class: "dc-sr" }, " (remove this filter)")
+      )
+    );
+    const children = [h("span", { class: "dc-filters-label" }, "Filtered to"), ...chips];
+    if (chips.length > 1) children.push(h("a", { class: "dc-chip-clear", href: address(filters) }, "Clear all"));
+    this.filtersEl.replaceChildren(...children);
+    this.filtersEl.hidden = false;
+  }
+
+  // What can be done with the chart, and what it is showing if not the
+  // page's own rows
+  navigationHint(result) {
+    const navigation = result.navigation;
+    if (!navigation) return "";
+    const parts = [];
+    // What the renderer made of it: marks that are links, a plot to drag on
+    const ways = [];
+    if (this.chartEl.querySelector("svg a")) ways.push("select a mark");
+    if (this.chartEl.querySelector(".dc-area-toggle")) {
+      // A touch screen, and a chart where a finger scrolls the page until
+      // "Select an area" is on. A mouse still drags, if there is one.
+      ways.push("press \u201cSelect an area\u201d and drag across the chart");
+    } else if (this.chartEl.querySelector("svg.dc-brushable")) {
+      ways.push("drag across the chart");
+    }
+    if (ways.length) {
+      const how = ways.join(" or ");
+      parts.push(`${how[0].toUpperCase()}${how.slice(1)} to filter the table to those rows.`);
+    }
+    return parts.join(" ");
   }
 
   // --- Chart view ---
@@ -434,6 +581,15 @@ class ChartsPanel {
     this.reasonEl = h("p", { class: "dc-reason" }, chart.reason || "");
     this.chartEl = h("div", { class: "dc-chart", role: "img" });
     this.noteEl = h("p", { class: "dc-note", "aria-live": "polite" });
+    this.hintEl = h("p", { class: "dc-hint" });
+    this.scopeEl = h("fieldset", { class: "dc-scope", hidden: true });
+    this.filtersEl = h("div", {
+      class: "dc-filters",
+      hidden: true,
+      onclick: (event) => {
+        if (event.target.closest("a[href]")) remember("sessionStorage", NAVIGATED_KEY, "1");
+      },
+    });
     this.linksEl = h("div", { class: "dc-links" });
     this.builderEl = h("form", { class: "dc-builder", "aria-label": "Chart settings", onsubmit: (event) => event.preventDefault() });
     this.builderEl.addEventListener("change", (event) => this.onBuilderChange(event.target));
@@ -445,10 +601,11 @@ class ChartsPanel {
         h("button", { type: "button", class: "dc-close", onclick: () => this.close() }, "Close")
       ),
       this.reasonEl,
+      this.filtersEl,
       h(
         "div",
         { class: "dc-body" },
-        h("div", { class: "dc-chart-col" }, this.chartEl, this.noteEl, this.linksEl),
+        h("div", { class: "dc-chart-col" }, this.scopeEl, this.chartEl, this.noteEl, this.hintEl, this.linksEl),
         this.builderEl
       )
     );
@@ -502,6 +659,7 @@ class ChartsPanel {
         h("span", {}, errors.join("; ") + ".")
       );
       this.noteEl.classList.add("dc-error");
+      this.hintEl.textContent = "";
       this.linksEl.replaceChildren();
       return;
     }
@@ -513,6 +671,11 @@ class ChartsPanel {
     this.chartEl.setAttribute("aria-label", chartLabel(result, chart.reason));
     this.noteEl.classList.remove("dc-error");
     this.noteEl.textContent = truncationNote(result);
+    // A chart whose marks are links is more than one image
+    this.chartEl.setAttribute("role", result.navigation ? "group" : "img");
+    this.hintEl.textContent = this.navigationHint(result);
+    this.renderScope(result);
+    this.renderFilters(result);
     this.renderLinks(result);
     this.noteResolved(result.meta || {});
   }

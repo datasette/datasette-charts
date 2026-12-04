@@ -23,6 +23,7 @@ from datasette.utils import (
 from . import dsl, engine
 from .config import get_config
 from .filters import build_where, clean_filters, filters_from_args
+from .navigation import focus_filters
 from .profiler import ProfileError, ProfileTimeout
 from .sources import Source
 from .sqlgen import AGGREGATES, SORTS, TIME_UNITS, SpecError
@@ -368,10 +369,17 @@ async def data_json(datasette, request):
     size = request.args.get("size") or "full"
     if size not in SIZES:
         raise ChartsError("size must be thumbnail or full")
-    return Response.json(await chart_body(datasette, request, db, source, spec))
+    # ?focus=1: a chart of a category the page is filtered on shows every
+    # value of it, with the ones picked highlighted
+    focus = request.args.get("focus") == "1"
+    return Response.json(
+        await chart_body(datasette, request, db, source, spec, focus=focus)
+    )
 
 
-async def chart_body(datasette, request, db, source: Source, spec) -> dict:
+async def chart_body(
+    datasette, request, db, source: Source, spec, focus: bool = False
+) -> dict:
     "The rows for one chart of a source that has already been resolved"
     config = get_config(datasette)
     chart_types = engine.get_chart_types(datasette)
@@ -383,6 +391,29 @@ async def chart_body(datasette, request, db, source: Source, spec) -> dict:
     chart_type = chart_types[spec["type"]]
     profile = await _labels_allowed(datasette, request, db, profile)
     compiled = chart_type.compile(spec, source, profile)
+
+    # Filters that pick values of a category this chart shows. Asked to
+    # (?focus=1), the chart leaves them out of its rows, and they are handed
+    # to the renderer to highlight instead: every value, with these picked out
+    page_filters = source.filters or ()
+    focusable = selected = ()
+    if source.kind == "table" and compiled.dimensions and page_filters:
+        focusable, rest = focus_filters(compiled.dimensions, page_filters)
+        if focus and focusable:
+            selected = focusable
+            source = await resolve_source(
+                datasette,
+                request,
+                db,
+                {
+                    "kind": "table",
+                    "table": source.table,
+                    "filters": [list(pair) for pair in rest],
+                },
+            )
+            profile = await get_profile(datasette, source, config)
+            profile = await _labels_allowed(datasette, request, db, profile)
+            compiled = chart_type.compile(spec, source, profile)
 
     # The server enforces the bound whatever a chart type does (spec 8.4)
     max_rows = max(1, min(int(compiled.max_rows), int(config["hard_max_rows"])))
@@ -407,6 +438,15 @@ async def chart_body(datasette, request, db, source: Source, spec) -> dict:
         "meta": compiled.meta,
         "basis": profile.basis,
     }
+    # Only a table page has filters to navigate with
+    if source.kind == "table" and compiled.dimensions:
+        body["navigation"] = {
+            "path": str(datasette.urls.table(db.name, source.table)),
+            "filters": [list(pair) for pair in page_filters],
+            "dimensions": compiled.dimensions,
+            "focusable": [list(pair) for pair in focusable],
+            "selected": [list(pair) for pair in selected],
+        }
     # The compiled SQL is only for actors who could have run it themselves
     if await datasette.allowed(
         action="execute-sql", resource=DatabaseResource(db.name), actor=request.actor

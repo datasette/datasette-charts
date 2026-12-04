@@ -54,6 +54,9 @@ class CompiledQuery:
     max_rows: int
     # Passed to the renderer: resolved bins, the time unit, the mode chosen
     meta: dict = field(default_factory=dict)
+    # What a mark stands for, by channel name, so that picking one can filter
+    # the table: see datasette_charts.navigation. None: nothing can be picked
+    dimensions: dict | None = None
 
 
 class ChartType:

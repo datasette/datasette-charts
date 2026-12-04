@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ..sources import quote
+from ..navigation import category_dimension, temporal_sample, time_dimension
 from ..sqlgen import (
     MAX_TIME_BUCKETS,
     aggregate_over,
@@ -142,8 +143,15 @@ class StackedBar(BuiltinChartType):
 
         temporal = is_temporal(x, profile)
         where = ""
+        dimensions = {
+            "x": category_dimension(x["column"]),
+            "series": category_dimension(series["column"]),
+        }
         if temporal:
             dimension = temporal_dimension(x, profile)
+            dimensions["x"] = time_dimension(
+                x["column"], dimension, temporal_sample(profile, x["column"])
+            )
             key = dimension["bucket"]
             if dimension["filter"]:
                 where = f" where {dimension['filter']}"
@@ -214,6 +222,7 @@ class StackedBar(BuiltinChartType):
             params=merge_params(source, params),
             max_rows=max_rows,
             meta=meta,
+            dimensions=dimensions,
         )
 
     def title(self, spec) -> str:

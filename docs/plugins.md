@@ -888,6 +888,7 @@ Write reasons from facts in the profile, so they are the same every time. They a
 | `params` | Its named parameters, the source's own included |
 | `max_rows` | The most rows it returns, usually the chart type's `max_rows` or the spec's `limit` |
 | `meta` | Optional. Anything the renderer needs that is not in the rows, such as an axis label, a time unit or the bins chosen. It must be JSON, and the renderer gets it as `ctx.meta` |
+| `dimensions` | Optional. What a mark stands for, by channel name, so that picking one can filter the table: see [navigating from a chart](#navigating-from-a-chart). Without it nothing on the chart can be picked |
 
 The rows go to the renderer as they are, with the SQL's column names: `ctx.rows` as arrays and `ctx.data` as objects.
 
@@ -940,6 +941,40 @@ A chart's SQL must return a limited number of rows however big the source is: gr
 ### Use named parameters
 
 Pass values as named parameters, not in the SQL. Prefix their names `chart_`, as the built-in chart types do: a query page whose SQL has `chart_` parameters, such as the "This chart's SQL" link, gets no chart panel of its own, and the source's own parameters are less likely to clash. Include the source's parameters: `{**(source.params or {}), "chart_limit": 20}`. `chart_row_cap` is taken.
+
+## Navigating from a chart
+
+This part is a prototype: expect it to change more than the rest of the page.
+
+A chart on a table page can be a way to filter that table. Selecting a bar goes to the table filtered to that bar's rows, and dragging across a line chart or a map goes to the rows in that range, with the same chart still open. The filters are the table page's own, such as `?fuel=Solar` or `?opened_at__gte=2023-02-01&opened_at__lt=2023-10-01`, so nothing new is trusted: the result is an address anyone could have typed. Only a table or a view can be navigated, not a SQL query.
+
+A chart's rows are aggregated, so only the chart type knows which rows of the source a mark stands for. It says so with `dimensions` on its `CompiledQuery`, keyed by channel name. Each is a dictionary with a `kind` and the source `column` behind the channel:
+
+| `kind` | What a mark is | Other keys | What picking it filters to |
+|---|---|---|---|
+| `"category"` | One value of the column | | `?column=value`, `?column__isnull=1`, or `?column__notin=` for "Other" |
+| `"time"` | A time bucket, labelled as the built-in charts label them (`2024`, `2024-Q1`, `2024-03`, `2024-03-18`) | `unit`, `temporal` (the column's `TemporalInfo.kind`), `separator` (`"T"` or `" "`) | `?column__gte=` the start of the first bucket and `?column__lt=` the end of the last |
+| `"bin"` | A numbered bin | `start`, `step` and `count`, or `edges` | `?column__gte=` and `?column__lt=` the bin's edges |
+| `"number"` | The column's own numbers, such as a latitude | | `?column__gte=` and `?column__lte=` a range |
+| `"span"` | A time bucket of rows that each run from `column` to an `end` column: the rows active in it | `end`, `unit` | `?_active=column,end,unit,first_bucket,last_bucket` |
+
+`datasette_charts.navigation` has a function that builds each: `category_dimension(column)`, `time_dimension(column, dimension, sample)`, `bin_dimension(column, bins)`, `edges_dimension(column, edges)`, `number_dimension(column)` and `span_dimension(start, end, unit)`. The tutorial's lollipop chart needs one line in its `CompiledQuery`:
+
+```python
+            dimensions={"x": {"kind": "category", "column": x}},
+```
+
+`?_active=` is a filter this plugin adds to every table page, with Datasette's `filters_from_request` hook, because column filters are joined with "and" and this one needs an "or": a row is active in March if it started by then and either ended later or has not ended. `?_active=opened_at,closed_at,month,2024-03,2024-05` is the rows the "Active over time" chart counts in any month from March to May 2024. It is built from the chart's own SQL, so the two agree, and it works on a table page with no chart open. A dimension kind is a fixed list for now: a plugin cannot yet add a kind with a filter of its own.
+
+The renderer then says what was picked, in the same channel terms: see [picking marks](#picking-marks-to-filter-the-table).
+
+A chart of a category the page is already filtered on, such as a bar chart of `fuel` on `?fuel=Solar`, would be one bar. Above such a chart the panel has a switch, "Show other bars for comparison", which starts on. The table is filtered to Solar either way. With it on, the chart is drawn from the page's other filters, so it shows every fuel, and [`ctx.isSelected()`](#ctx) tells the renderer which marks the page is filtered to, to draw the rest fainter. Picking one of those again takes the filter off.
+
+The filtered table has the rows the mark counted, with some exceptions to know about:
+
+- "Other" is `?column__notin=` the values that have marks of their own, which leaves out rows where the column is null.
+- Times are compared as text, as the column writes them. A column whose values have time zone offsets is bucketed in UTC, so rows near a bucket's edge can land on the other side of it.
+- A chart that only counts numbers, such as a histogram, ignores text in a numeric column. The filter does not.
 
 ## The profile
 
@@ -1068,6 +1103,10 @@ A renderer can rely on these fields of `ctx`. Any others are internal to this pl
 | `Plot`, `d3` | [Observable Plot](https://observablehq.com/plot/) and [D3](https://d3js.org/), as bundled with this plugin | |
 | `theme` | The colors for the page the chart is on, light or dark (below) | |
 | `helpers` | The helpers on this page, as a frozen object | `{fmt, basePlot, annotate, ...}` |
+| `navigation` | What can be picked on this chart: the chart type's `dimensions`, and the page's filters. `null` on a thumbnail, and on a chart that cannot be navigated | `{path: "/db/plants", dimensions: {x: {kind: "category", column: "fuel"}}, filters: [], selected: []}` |
+| `filterUrl` | `filterUrl(selection, names)`: the address of the table filtered to a [selection](#picking-marks-to-filter-the-table), or `null` | `"/db/plants?fuel=Solar#chart=..."` |
+| `filterLabel` | `filterLabel(selection, names)`: what following that link does, in words, or `null` | `"Filter to fuel = Solar"` |
+| `isSelected` | `isSelected(selection)`: `true` or `false` if the page is filtered on what the selection picks, `null` if it is not | `false` |
 
 The renderer does no data fetching: the rows are already aggregated by the chart type's SQL.
 
@@ -1661,4 +1700,84 @@ parseMoment("2009-06")
 parseMoment("2009-06-15T10:30")
 // => { start: new Date("2009-06-15T10:30:00.000Z"), end: new Date("2009-06-15T10:31:00.000Z") }
 parseMoment("June 2009") // => null
+```
+
+## Picking marks to filter the table
+
+This part is a prototype: expect it to change more than the rest of the page.
+
+A chart type whose `compile()` returns [`dimensions`](#navigating-from-a-chart) can have its marks picked. The renderer says what a mark stands for with a selection, an object keyed by channel name:
+
+| Selection | What it picks |
+|---|---|
+| `{x: "Solar"}` | One value of a category. `{x: null}` is the rows with no value |
+| `{x: {not: ["Solar", "Hydro"]}}` | "Other": every value but the ones with marks of their own |
+| `{x: "2024-03"}` or `{x: date}` | One time bucket, by its label or by the `Date` it starts at |
+| `{x: [from, to]}` | A run of time buckets, both included |
+| `{x: 4}` or `{x: [2, 6]}` | A numbered bin, or a run of them |
+| `{latitude: [50.1, 53.4]}` | A range of a column's own numbers. `[low, high, "lt"]` leaves the top end out |
+| `{x: "Solar", series: "China"}` | Several channels at once: the rows that match them all |
+
+`ctx.filterUrl(selection)` is the address of the table filtered to that, with this chart still open on it. It is `null` on a thumbnail and wherever the chart cannot be navigated, so a renderer never has to check first. With Plot, a mark's `href` makes each of its marks a link:
+
+```javascript
+Plot.dot(points, {
+  x: "name",
+  y: "value",
+  href: (d) => ctx.filterUrl({ x: d.key }),
+  fillOpacity: (d) => selectedOpacity(ctx, { x: d.key }),
+})
+```
+
+`names` gives a raw value the label to use in words, such as a foreign key's: `ctx.filterLabel({ x: 3 }, { x: "Public Works" })` is `"Filter to agency_id = Public Works"`.
+
+### `selectedOpacity(ctx, selection, opacity)`
+
+The opacity for a mark: `opacity`, or a faint fraction of it when the page is filtered to other marks than this one.
+
+- `ctx`: the renderer's `ctx`.
+- `selection`: what the mark stands for.
+- `opacity`: the mark's usual opacity. Defaults to 1.
+- Returns a number.
+
+```javascript
+selectedOpacity(ctx, { x: "Solar" }) // => 1
+```
+
+### `selectable(node, ctx, selection, names)`
+
+For a renderer that draws its own SVG: wraps a node in a link to the rows it stands for, and makes it faint when the page is filtered to other marks.
+
+- `node`: the SVG element for one mark, not yet in the drawing.
+- `ctx`: the renderer's `ctx`.
+- `selection`: what the mark stands for.
+- `names`: optional labels for raw values, by channel.
+- Returns what to add to the drawing: the link, or `node` itself where the chart cannot be navigated.
+
+```javascript
+const path = svgEl("path", { d: arc(slice), fill: slice.color });
+wedges.append(selectable(path, ctx, { x: slice.key }, { x: slice.name }));
+```
+
+### `brush(el, ctx, plot, options)`
+
+Lets a region of a drawn plot be dragged out, then offers a link to the rows in it. Call it after `mount()`. It does nothing on a chart that cannot be navigated.
+
+- `el`, `ctx`: the renderer's own.
+- `plot`: the plot that was mounted.
+- `options.mode`: `"x"` for a span of the x axis, the default, or `"xy"` for a box.
+- `options.select(box)`: returns the selection the region stands for, or `null`. `box` has `left`, `right`, `top` and `bottom` in the plot's pixels, and `x` and `y`, each `[low, high]` in the units of that axis, where the plot has such a scale.
+- `options.snap(box)`: optional. Returns the pixels to draw in place of the region dragged, such as whole bins.
+- `options.label(selection)`: optional. The words for the selection.
+
+```javascript
+mount(el, ctx, plot);
+brush(el, ctx, plot, {
+  mode: "x",
+  // The time buckets the drag covers
+  select: (box) => {
+    const found = buckets.filter((date) => date >= box.x[0] && date <= box.x[1]);
+    return found.length ? { x: [found[0], found[found.length - 1]] } : null;
+  },
+});
 ```

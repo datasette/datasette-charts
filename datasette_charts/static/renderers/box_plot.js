@@ -1,5 +1,6 @@
 import { TIP, basePlot, mount, fmt, isThumbnail, categoryName, uniqueNames, truncate, xLabel, plural } from "./common.js";
 import { annotate, bandMatcher } from "./annotations.js";
+import { selectedOpacity } from "./interact.js";
 
 const ROW_HEIGHT = 28;
 const MAX_LABEL = 28;
@@ -16,7 +17,14 @@ export function render(el, ctx) {
   const log = meta.scale === "log";
   if (log) rows = rows.filter((d) => d.min > 0);
   const names = uniqueNames(rows.map((d) => categoryName(d.key, d.is_other, d.label)));
-  const boxes = rows.map((d, i) => ({ ...d, name: names[i], other: !!d.is_other }));
+  const kept = data.filter((d) => !d.is_other).map((d) => d.key);
+  const boxes = rows.map((d, i) => ({
+    ...d,
+    name: names[i],
+    other: !!d.is_other,
+    pick: { x: d.is_other ? { not: kept } : d.key },
+  }));
+  const faint = (d) => selectedOpacity(ctx, d.pick);
   const color = (d) => (d.other ? theme.other : theme.series[0]);
   const title = (d) =>
     [
@@ -45,8 +53,16 @@ export function render(el, ctx) {
       x1: "q1",
       x2: "q3",
       fill: color,
-      fillOpacity: theme.mode === "dark" ? 0.45 : 0.3,
+      fillOpacity: (d) => faint(d) * (theme.mode === "dark" ? 0.45 : 0.3),
       stroke: color,
+      strokeOpacity: faint,
+      // Each box is a link to its rows
+      ...(thumbnail
+        ? {}
+        : {
+            href: (d) => ctx.filterUrl(d.pick, { x: d.name }),
+            ariaLabel: (d) => ctx.filterLabel(d.pick, { x: d.name }) || d.name,
+          }),
       insetTop: band,
       insetBottom: band,
       rx: thumbnail ? 0 : 2,
@@ -57,6 +73,8 @@ export function render(el, ctx) {
       x: "median",
       stroke: theme.ink,
       strokeWidth: thumbnail ? 1.5 : 2.5,
+      // The box under it is the link
+      pointerEvents: "none",
       insetTop: band,
       insetBottom: band,
     }),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ..profiler.roles import name_tokens
 from ..sources import quote
+from ..navigation import category_dimension, temporal_sample, time_dimension
 from ..sqlgen import (
     MAX_TIME_BUCKETS,
     TARGET_TIME_BUCKETS,
@@ -226,6 +227,11 @@ class Line(BuiltinChartType):
             "y": aggregate_title(y),
         }
         value = aggregate_over(y)
+        dimensions = {
+            "x": time_dimension(
+                x["column"], dimension, temporal_sample(profile, x["column"])
+            )
+        }
         if not series:
             sql = (
                 f"{source.with_clause()},\n"
@@ -241,6 +247,7 @@ class Line(BuiltinChartType):
                 params=merge_params(source, {}),
                 max_rows=MAX_TIME_BUCKETS,
                 meta=meta,
+                dimensions=dimensions,
             )
 
         limit = int(series.get("limit") or DEFAULT_SERIES_LIMIT)
@@ -276,6 +283,7 @@ class Line(BuiltinChartType):
             params=merge_params(source, {"chart_series_limit": limit}),
             max_rows=MAX_TIME_BUCKETS * (limit + 1),
             meta=meta,
+            dimensions={**dimensions, "series": category_dimension(series["column"])},
         )
 
     def title(self, spec) -> str:

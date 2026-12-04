@@ -1,0 +1,11 @@
+title: Chart navigation prototype
+description_html: |-
+  Pick a chart on a table, then click a bar or drag across it to filter the table.
+  <a href="/city311/requests">city311/requests</a> is made-up data shaped like a city's 311 service requests;
+  <a href="/global-power-plants/global-power-plants">global-power-plants</a> is the real Global Power Plant Database.
+databases:
+  city311:
+    description: Made-up service requests to a city's 311 line, 2022 to 2024. Not real records.
+plugins:
+  datasette-charts:
+    thumbnail_row_limit: 200000

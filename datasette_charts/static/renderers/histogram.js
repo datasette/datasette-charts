@@ -1,5 +1,6 @@
 import { TIP, basePlot, mount, fmt, isThumbnail, looksLikeYears, xLabel, valueAxisMargin } from "./common.js";
 import { annotate } from "./annotations.js";
+import { brush } from "./interact.js";
 
 // rows: bucket, n.
 //
@@ -42,7 +43,7 @@ export function render(el, ctx) {
     let label = `${edge(bin.x1)} to ${edge(bin.x2)}`;
     if (bin.open === "below") label = `Under ${edge(bin.x2)}`;
     if (bin.open === "above") label = `${edge(bin.x1)} and over`;
-    return { ...bin, n: d.n, label };
+    return { ...bin, n: d.n, label, bucket: d.bucket };
   });
 
   const options = basePlot(ctx, {
@@ -63,6 +64,8 @@ export function render(el, ctx) {
           insetLeft: thumbnail ? 0.5 : 1,
           insetRight: thumbnail ? 0.5 : 1,
           ry2: thumbnail ? 0 : 2,
+          // Each bin is a link to its rows
+          ...(thumbnail ? {} : { href: (d) => ctx.filterUrl({ x: d.bucket }), ariaLabel: (d) => ctx.filterLabel({ x: d.bucket }) || d.label }),
           ...(thumbnail
             ? {}
             : { title: (d) => `${meta.column}: ${d.label}\n${fmt(d.n)} ${d.n === 1 ? "row" : "rows"}`, tip: TIP }),
@@ -88,4 +91,24 @@ export function render(el, ctx) {
     },
   });
   mount(el, ctx, plot);
+  // Dragging across the bins picks every bin the drag touches
+  const touched = (box) => bins.filter((d) => d.x2 > box.x[0] && d.x1 < box.x[1]);
+  brush(el, ctx, plot, {
+    mode: "x",
+    select: (box) => {
+      const found = touched(box);
+      if (!found.length) return null;
+      return { x: [Math.min(...found.map((d) => d.bucket)), Math.max(...found.map((d) => d.bucket))] };
+    },
+    snap: (box) => {
+      const found = touched(box);
+      if (!found.length) return null;
+      const sx = plot.scale("x");
+      return {
+        ...box,
+        left: sx.apply(Math.min(...found.map((d) => d.x1))),
+        right: sx.apply(Math.max(...found.map((d) => d.x2))),
+      };
+    },
+  });
 }

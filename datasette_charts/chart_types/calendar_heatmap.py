@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from ..profiler.roles import name_tokens
 from ..sources import SOURCE_CTE
+from ..navigation import temporal_sample, time_dimension
 from ..sqlgen import (
     aggregate_over,
     aggregate_title,
@@ -250,6 +251,11 @@ class CalendarHeatmap(BuiltinChartType):
                 "y": aggregate_title(y),
                 "temporalKind": dimension["kind"],
                 "years": years,
+            },
+            dimensions={
+                "x": time_dimension(
+                    x["column"], dimension, temporal_sample(profile, x["column"])
+                )
             },
         )
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ..sources import quote
+from ..navigation import number_dimension
 from ..sqlgen import aggregate_over, aggregate_title, merge_params, numeric_filter
 from .base import (
     MEASURE_AGGREGATES,
@@ -119,6 +120,10 @@ class Map(BuiltinChartType):
             f" and {quote(longitude)} between -180 and 180"
         )
         meta = {"latitude": latitude, "longitude": longitude}
+        dimensions = {
+            "latitude": number_dimension(latitude),
+            "longitude": number_dimension(longitude),
+        }
         if size:
             meta["size"] = aggregate_title(size)
         if self._raw(profile):
@@ -129,6 +134,7 @@ class Map(BuiltinChartType):
                 params=merge_params(source, {}),
                 max_rows=RAW_POINT_LIMIT,
                 meta=meta,
+                dimensions=dimensions,
             )
         cell = choose_cell(profile, latitude, longitude)
         meta.update({"mode": "grid", "cell": cell})
@@ -146,6 +152,7 @@ class Map(BuiltinChartType):
             params=merge_params(source, {"chart_cell": cell}),
             max_rows=MAX_CELLS,
             meta=meta,
+            dimensions=dimensions,
         )
 
     def title(self, spec) -> str:

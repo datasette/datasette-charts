@@ -31,7 +31,7 @@ from .chart_types import (  # noqa: E402
     CompiledQuery,
 )
 from .config import PLUGIN_NAME, get_config  # noqa: E402
-from .filters import filters_from_args  # noqa: E402
+from .filters import ACTIVE_KEY, active_filters, filters_from_args  # noqa: E402
 from .sources import SOURCE_CTE, Source  # noqa: E402
 
 __all__ = [
@@ -58,6 +58,19 @@ def startup(datasette):
 def register_chart_types(datasette):
     # The built-in chart types use the same hook third parties get
     return BUILTIN_CHART_TYPES
+
+
+@hookimpl
+def filters_from_request(request, database, table, datasette):
+    # ?_active=: the rows active in a run of time buckets, which is what a
+    # region dragged out on an "Active over time" chart filters the table to
+    if ACTIVE_KEY not in request.args:
+        return None
+
+    async def inner():
+        return await active_filters(datasette, request, database, table)
+
+    return inner
 
 
 @hookimpl

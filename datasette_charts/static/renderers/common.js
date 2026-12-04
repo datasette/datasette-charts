@@ -182,6 +182,28 @@ export function bucketToDate(bucket, unit) {
   return null;
 }
 
+// The label of the bucket a moment falls in, as time_bucket_sql() writes it:
+// the opposite of bucketToDate()
+export function bucketLabel(date, unit) {
+  const two = (n) => String(n).padStart(2, "0");
+  const year = date.getUTCFullYear();
+  if (unit === "decade") return String(Math.floor(year / 10) * 10);
+  if (unit === "year") return String(year);
+  if (unit === "quarter") return `${year}-Q${Math.floor(date.getUTCMonth() / 3) + 1}`;
+  const month = `${year}-${two(date.getUTCMonth() + 1)}`;
+  if (unit === "month") return month;
+  if (unit === "week") {
+    // The Monday on or before the date
+    const monday = new Date(date.getTime());
+    monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+    return `${monday.getUTCFullYear()}-${two(monday.getUTCMonth() + 1)}-${two(monday.getUTCDate())}`;
+  }
+  const day = `${month}-${two(date.getUTCDate())}`;
+  if (unit === "day") return day;
+  const hour = `${day}T${two(date.getUTCHours())}`;
+  return unit === "hour" ? hour : `${hour}:${two(date.getUTCMinutes())}`;
+}
+
 export function stepDate(date, unit) {
   const next = new Date(date.getTime());
   if (unit === "decade") next.setUTCFullYear(next.getUTCFullYear() + 10);

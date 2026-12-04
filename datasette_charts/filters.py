@@ -13,6 +13,8 @@ needs execute-sql.
 
 from __future__ import annotations
 
+import csv
+import re
 import urllib.parse
 
 from datasette.filters import Filters
@@ -23,7 +25,11 @@ from datasette.utils.asgi import Request
 # Query string keys starting with _ that select rows. Everything else that
 # starts with _, such as _sort, _size and _next, only changes how rows are
 # shown, so it is left out and does not fragment the profile cache.
-SPECIAL_FILTER_KEYS = {"_where", "_searchmode", "_fts_table", "_fts_pk"}
+SPECIAL_FILTER_KEYS = {"_where", "_searchmode", "_fts_table", "_fts_pk", "_active"}
+# ?_active=start_column,end_column,unit,first_bucket,last_bucket: this
+# plugin's own filter, for the rows active at some point in a run of time
+# buckets. See active_filters().
+ACTIVE_KEY = "_active"
 # ?_m2m.junction=value and ?_m2m.junction.column__not=value: many-to-many
 # filters, which the filters_from_request hook handles even with a __lookup
 M2M_PREFIX = "_m2m."
@@ -102,3 +108,64 @@ async def build_where(datasette, request, database: str, table: str, filters) ->
     # Joined exactly as the table view joins them, so a chart can never
     # cover different rows from the ones the page lists
     return " and ".join(where_clauses), params
+
+
+BUCKET_LABEL = re.compile(r"^-?\d{1,6}(-Q[1-4]|-\d\d(-\d\d(T\d\d(:\d\d)?)?)?)?$")
+
+
+def parse_active(value: str) -> tuple:
+    "(start, end, unit, first, last) from an ?_active= value, or ValueError"
+    parts = next(csv.reader([value]), [])
+    if len(parts) == 4:
+        parts.append(parts[3])
+    if len(parts) != 5 or not all(parts):
+        raise ValueError(
+            "_active must be start_column,end_column,unit,first_bucket,last_bucket"
+        )
+    start, end, unit, first, last = parts
+    for label in (first, last):
+        if not BUCKET_LABEL.match(label):
+            raise ValueError(f"_active: {label} is not a time bucket such as 2024-03")
+    if last < first and len(last) == len(first):
+        first, last = last, first
+    return start, end, unit, first, last
+
+
+async def active_filters(datasette, request, database: str, table: str):
+    """
+    ``?_active=opened_at,closed_at,month,2024-03,2024-05``: the rows that the
+    "Active over time" chart counts in any month from March to May 2024,
+    reading each row as running from opened_at to closed_at. A row with no
+    closed_at is still active.
+
+    Column filters are joined with "and", and this needs an "or" (it ended
+    late enough, or it has not ended), so it is a filter of its own. The SQL
+    is the chart's own: only the column names, checked against the table,
+    and the bucket labels, passed as parameters, come from the request.
+    """
+    from datasette.filters import FilterArguments
+    from datasette.views.base import DatasetteError
+
+    from .chart_types.active_count import active_where
+    from .sources import Source
+    from .sqlgen import SpecError
+    from .store import get_profile
+
+    values = request.args.getlist(ACTIVE_KEY)
+    if not values:
+        return None
+    profile = await get_profile(
+        datasette, Source(database=database, kind="table", table=table)
+    )
+    clauses, params, descriptions = [], {}, []
+    for i, value in enumerate(values):
+        try:
+            start, end, unit, first, last = parse_active(value)
+            names = (f"chart_active_first_{i}", f"chart_active_last_{i}")
+            clauses.append(active_where(profile, start, end, unit, *names))
+        except (ValueError, SpecError) as e:
+            raise DatasetteError(str(e), status=400)
+        params[names[0]], params[names[1]] = first, last
+        when = f"in {first}" if first == last else f"from {first} to {last}"
+        descriptions.append(f"active {when} ({start} to {end})")
+    return FilterArguments(clauses, params=params, human_descriptions=descriptions)

@@ -46,6 +46,9 @@ HELPERS = {
     "annotate": "annotations",
     "bandMatcher": "annotations",
     "parseMoment": "annotations",
+    "brush": "interact",
+    "selectable": "interact",
+    "selectedOpacity": "interact",
 }
 # The ctx fields a renderer can rely on
 CTX_FIELDS = [
@@ -61,6 +64,10 @@ CTX_FIELDS = [
     "d3",
     "theme",
     "helpers",
+    "navigation",
+    "filterUrl",
+    "filterLabel",
+    "isSelected",
 ]
 THEME_TOKENS = [
     "mode",
@@ -108,11 +115,13 @@ def seen(tmp_path_factory):
     "What a renderer from another plugin is handed"
     common = (STATIC / "renderers" / "common.js").as_uri()
     annotations = (STATIC / "renderers" / "annotations.js").as_uri()
+    interact = (STATIC / "renderers" / "interact.js").as_uri()
     renderer = tmp_path_factory.mktemp("other") / "other.js"
     renderer.write_text(f"""
     import * as common from {json.dumps(common)};
     import * as annotations from {json.dumps(annotations)};
-    const modules = {{ common, annotations }};
+    import * as interact from {json.dumps(interact)};
+    const modules = {{ common, annotations, interact }};
     export function render(el, ctx) {{
       const {{ helpers }} = ctx;
       globalThis.seen = {{

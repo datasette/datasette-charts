@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ..profiler.roles import has_year_name_hint, name_tokens
 from ..sources import quote
+from ..navigation import bin_dimension, edges_dimension
 from ..sqlgen import (
     SpecError,
     bin_params,
@@ -152,6 +153,7 @@ class Histogram(BuiltinChartType):
                 # One bin under the first edge and one over the last
                 max_rows=len(edges) + 1,
                 meta={"scale": "log", "edges": edges, "column": column},
+                dimensions={"x": edges_dimension(column, edges)},
             )
 
         bins = resolve_bin(x.get("bin"), column_profile, DEFAULT_MAXBINS)
@@ -169,6 +171,7 @@ class Histogram(BuiltinChartType):
             # One bin below the range and one above it
             max_rows=bins["count"] + 2,
             meta={"scale": "linear", "bin": bins, "column": column},
+            dimensions={"x": bin_dimension(column, bins)},
         )
 
     def title(self, spec) -> str:

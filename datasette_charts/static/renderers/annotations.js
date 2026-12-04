@@ -300,7 +300,7 @@ function svgEl(tag, attrs) {
 }
 
 // The plot's own <svg>: with a legend, Plot wraps it in a <figure>
-function mainSvg(plot) {
+export function mainSvg(plot) {
   if (plot.tagName.toLowerCase() === "svg") return plot;
   const svgs = plot.querySelectorAll(":scope > svg");
   return svgs.length ? svgs[svgs.length - 1] : null;
@@ -319,7 +319,7 @@ function extent(range) {
 }
 
 // The plot area, inside the margins
-function frameOf(plot, svg, ctx) {
+export function frameOf(plot, svg, ctx) {
   const width = +svg.getAttribute("width") || ctx.width;
   const height = +svg.getAttribute("height") || ctx.height;
   const frame = { left: 0, right: width, top: 0, bottom: height };

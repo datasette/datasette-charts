@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ..sources import quote, table_ref
+from ..navigation import category_dimension
 from ..sqlgen import (
     ADDITIVE_AGGREGATES,
     aggregate_over,
@@ -195,6 +196,7 @@ class Bar(BuiltinChartType):
             params=merge_params(source, {"chart_limit": limit}),
             max_rows=limit + 1,
             meta={"x": x["column"], "y": aggregate_title(y), "other": other},
+            dimensions={"x": category_dimension(x["column"])},
         )
 
     def title(self, spec) -> str:

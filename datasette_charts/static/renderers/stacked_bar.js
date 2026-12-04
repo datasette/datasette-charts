@@ -14,6 +14,7 @@ import {
   valueAxisMargin,
 } from "./common.js";
 import { annotate, bandMatcher, parseMoment } from "./annotations.js";
+import { brush, selectedOpacity } from "./interact.js";
 
 const ROW_HEIGHT = 24;
 const MAX_LABEL = 28;
@@ -34,11 +35,18 @@ export function render(el, ctx) {
   const keys = [];
   const rawKeys = new Map();
   const items = [];
+  // What picking a segment picks: for an Other, every value but the kept ones
+  const keptKeys = [...new Set(data.filter((d) => !d.key_is_other).map((d) => d.key))];
+  const keptSeries = [...new Set(data.filter((d) => !d.series_is_other).map((d) => d.series))];
   for (const d of data) {
     const series = categoryName(d.series, d.series_is_other, d.series_label);
     if (d.series_is_other) others.add(series);
     totals.set(series, (totals.get(series) || 0) + Math.abs(d.value || 0));
     const item = { series, value: d.value };
+    item.pick = {
+      x: temporal ? d.key : d.key_is_other ? { not: keptKeys } : d.key,
+      series: d.series_is_other ? { not: keptSeries } : d.series,
+    };
     if (temporal) {
       item.date = bucketToDate(d.key, unit);
       if (!item.date) continue;
@@ -67,6 +75,15 @@ export function render(el, ctx) {
         title: (d) => `${meta.x}: ${d.key}\n${meta.series}: ${d.series}\n${meta.y}: ${fmt(d.value)}`,
         tip: TIP,
       };
+  // Each segment is a link to its rows, and fainter when the page is
+  // filtered to other segments
+  const pick = thumbnail
+    ? {}
+    : {
+        href: (d) => ctx.filterUrl(d.pick, { x: d.key, series: d.series }),
+        ariaLabel: (d) => ctx.filterLabel(d.pick, { x: d.key, series: d.series }) || d.series,
+        fillOpacity: (d) => selectedOpacity(ctx, d.pick),
+      };
   const options = { color: { domain, range, legend: !thumbnail } };
 
   if (temporal) {
@@ -88,6 +105,7 @@ export function render(el, ctx) {
           insetLeft: 0.5,
           insetRight: 0.5,
           insetTop: 0.5,
+          ...pick,
           ...tip,
         }),
         Plot.ruleY([0], { stroke: theme.muted }),
@@ -108,7 +126,7 @@ export function render(el, ctx) {
         fy: { domain: visibleKeys, label: null, tickFormat: format, padding: 0.15 },
         y: { axis: null, domain },
         marks: [
-          Plot.barX(shown, { fy: "key", y: "series", x: "value", fill: "series", rx2: 2, ...tip }),
+          Plot.barX(shown, { fy: "key", y: "series", x: "value", fill: "series", rx2: 2, ...pick, ...tip }),
           Plot.ruleX([0], { stroke: theme.muted }),
         ],
       });
@@ -125,6 +143,7 @@ export function render(el, ctx) {
             insetRight: 1,
             insetTop: thumbnail ? 1 : 3,
             insetBottom: thumbnail ? 1 : 3,
+            ...pick,
             ...tip,
           }),
           Plot.ruleX([0], { stroke: theme.muted }),
@@ -200,4 +219,22 @@ export function render(el, ctx) {
     lookup: grouped ? null : lookup,
   });
   mount(el, ctx, plot);
+  if (!temporal) return;
+  // Dragging across the bars picks every bar the drag touches
+  const starts = [...new Set(shown.map((d) => d.date.getTime()))].sort((a, b) => a - b).map((time) => new Date(time));
+  const touched = (box) =>
+    starts.filter((date) => stepDate(date, unit).getTime() > box.x[0].getTime() && date.getTime() < box.x[1].getTime());
+  brush(el, ctx, plot, {
+    mode: "x",
+    select: (box) => {
+      const found = touched(box);
+      return found.length ? { x: [found[0], found[found.length - 1]] } : null;
+    },
+    snap: (box) => {
+      const found = touched(box);
+      if (!found.length) return null;
+      const sx = plot.scale("x");
+      return { ...box, left: sx.apply(found[0]), right: sx.apply(stepDate(found[found.length - 1], unit)) };
+    },
+  });
 }

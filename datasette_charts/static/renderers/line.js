@@ -13,6 +13,7 @@ import {
   valueAxisMargin,
 } from "./common.js";
 import { annotate, parseMoment } from "./annotations.js";
+import { brush } from "./interact.js";
 
 // Aggregates where a time bucket with no rows really is zero
 const ZERO_WHEN_EMPTY = new Set(["count", "sum", "count_distinct"]);
@@ -174,4 +175,26 @@ export function render(el, ctx) {
     },
   });
   mount(el, ctx, plot);
+  // Dragging across the line picks the points the drag covers, or the
+  // nearest one if it covers none
+  const covered = (box) => {
+    const [from, to] = box.x.map((date) => date.getTime());
+    const inside = buckets.filter((date) => date.getTime() >= from && date.getTime() <= to);
+    if (inside.length || !buckets.length) return inside;
+    const middle = (from + to) / 2;
+    return [buckets.reduce((a, b) => (Math.abs(b.getTime() - middle) < Math.abs(a.getTime() - middle) ? b : a))];
+  };
+  brush(el, ctx, plot, {
+    mode: "x",
+    select: (box) => {
+      const found = covered(box);
+      return found.length ? { x: [found[0], found[found.length - 1]] } : null;
+    },
+    snap: (box) => {
+      const found = covered(box);
+      if (!found.length) return null;
+      const sx = plot.scale("x");
+      return { ...box, left: sx.apply(found[0]) - 4, right: sx.apply(found[found.length - 1]) + 4 };
+    },
+  });
 }

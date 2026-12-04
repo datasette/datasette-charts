@@ -15,6 +15,7 @@ import {
   valueAxisMargin,
 } from "./common.js";
 import { annotate, bandMatcher } from "./annotations.js";
+import { selectedOpacity } from "./interact.js";
 
 const ROW_HEIGHT = 24; // bars stay well under 24px thick
 const MAX_LABEL = 28;
@@ -29,9 +30,26 @@ export function render(el, ctx) {
   let rows = data;
   if (thumbnail) rows = rows.slice(0, vertical ? 16 : 8);
   const names = uniqueNames(rows.map((d) => categoryName(d.key, d.is_other, d.label)));
-  const bars = rows.map((d, i) => ({ name: names[i], value: d.value, other: !!d.is_other }));
+  // What picking each bar picks: its value, or for Other every value but
+  // the ones with bars of their own
+  const kept = data.filter((d) => !d.is_other).map((d) => d.key);
+  const bars = rows.map((d, i) => ({
+    name: names[i],
+    value: d.value,
+    other: !!d.is_other,
+    pick: { x: d.is_other ? { not: kept } : d.key },
+  }));
   const negative = bars.some((d) => d.value < 0);
   const fill = (d) => (d.other ? theme.other : theme.series[0]);
+  // Each bar is a link to its rows, and fainter when the page is filtered
+  // to other bars
+  const pick = thumbnail
+    ? {}
+    : {
+        href: (d) => ctx.filterUrl(d.pick, { x: d.name }),
+        ariaLabel: (d) => ctx.filterLabel(d.pick, { x: d.name }) || d.name,
+        fillOpacity: (d) => selectedOpacity(ctx, d.pick),
+      };
   // Each line says which column it is: a category of 2 and a count of 22
   // are otherwise two bare numbers
   const tip = thumbnail
@@ -82,6 +100,7 @@ export function render(el, ctx) {
         ry1: thumbnail ? 1 : 2,
         insetLeft: thumbnail ? 0.5 : 1,
         insetRight: thumbnail ? 0.5 : 1,
+        ...pick,
         ...tip,
       }),
       Plot.ruleY([0], { stroke: theme.muted }),
@@ -153,6 +172,7 @@ export function render(el, ctx) {
         rx2: thumbnail ? 2 : 4,
         insetTop: thumbnail ? 1 : 3,
         insetBottom: thumbnail ? 1 : 3,
+        ...pick,
         ...tip,
       }),
       Plot.ruleX([0], { stroke: theme.muted }),

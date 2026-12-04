@@ -107,6 +107,8 @@ export function render(el, ctx) {
       fill: "value",
       inset,
       rx: thumbnail ? 0 : 2,
+      // Each day is a link to its rows
+      ...(thumbnail ? {} : { href: (d) => ctx.filterUrl({ x: d.date }), ariaLabel: (d) => ctx.filterLabel({ x: d.date }) || title(d) }),
       ...(thumbnail ? {} : { title, tip: TIP }),
     }),
   ];
